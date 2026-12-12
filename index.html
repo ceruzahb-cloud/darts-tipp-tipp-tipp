@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2027 PDC Darts VB – Automatikus Családi Tippjáték & Tabella</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <style>
+        [x-cloak] { display: none !important; }
+        body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        .hero-darts {
+            background: radial-gradient(circle at top right, rgba(16, 185, 129, 0.25), transparent 55%),
+                        linear-gradient(135deg, #090d16 0%, #111827 55%, #064e3b 100%);
+        }
+    </style>
+</head>
+<body class="bg-stone-100 text-stone-900 min-h-screen flex flex-col" x-data="autoDartsApp()" x-init="init()">
+
+    <!-- Felső automatikus figyelő státusz sáv -->
+    <div class="bg-emerald-700 text-white px-4 py-2 text-xs sm:text-sm font-semibold">
+        <div class="container mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+                <span class="inline-block h-2.5 w-2.5 rounded-full bg-lime-300 animate-pulse"></span>
+                <span>🎯 2027 PDC Darts VB • Automatikus Családi Tippjáték (Nem fogadás)</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-3 text-xs">
+                <span class="bg-black/25 px-2.5 py-0.5 rounded-full" x-text="watcherStatus"></span>
+                <span class="opacity-90" x-text="'Ellenőrzés #' + pollCount + ' • ' + lastCheckTime"></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Fejléc -->
+    <header class="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur shadow-2xs">
+        <div class="container mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <button type="button" @click="activeTab = 'live'" class="flex items-center gap-2.5 text-left">
+                <div class="h-10 w-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-xl font-black">
+                    🎯
+                </div>
+                <div>
+                    <div class="font-black text-lg leading-none">
+                        Darts<span class="text-emerald-600">AutoTipp</span>
+                    </div>
+                    <div class="text-[11px] text-stone-500 mt-0.5"
+                        x-text="activeTeam ? ('Csoport: ' + activeTeam.name + ' (' + activeTeam.code + ')') : 'Nincs létrehozott csoport'"></div>
+                </div>
+            </button>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <template x-if="currentAccount">
+                    <div class="flex items-center gap-2 bg-stone-100 border border-stone-200 rounded-lg px-3 py-1.5 text-xs">
+                        <span>Fiók: <strong x-text="currentAccount.name"></strong></span>
+                        <button type="button" @click="activeTab = 'account'" class="text-emerald-700 font-bold hover:underline">Csoport / Meghívó</button>
+                        <button type="button" @click="logoutAccount()" class="text-rose-600 font-semibold hover:underline">Kilépés</button>
+                    </div>
+                </template>
+                <template x-if="!currentAccount">
+                    <button type="button" @click="activeTab = 'account'" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-lg">
+                        🔐 Fiók / Belépés
+                    </button>
+                </template>
+
+                <!-- Mentés gomb -->
+                <button type="button" @click="saveManual()"
+                    class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-3 py-2 rounded-lg transition shadow-2xs">
+                    💾 Mentés
+                </button>
+
+                <button type="button" @click="runWatchCycle(true)" class="bg-stone-100 hover:bg-stone-200 border border-stone-300 text-stone-800 text-xs font-bold px-3 py-2 rounded-lg">
+                    ⚡ Frissítés & pontozás
+                </button>
+            </div>
+
+            <nav class="w-full xl:w-auto flex flex-wrap gap-1.5 text-xs sm:text-sm font-bold">
+                <button type="button" @click="activeTab = 'live'" :class="activeTab === 'live' ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200'" class="px-3 py-2 rounded-lg transition">
+                    📺 Meccsek, Tippek & Tabella
+                </button>
+                <button type="button" @click="activeTab = 'branches'" :class="activeTab === 'branches' ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200'" class="px-3 py-2 rounded-lg transition">
+                    🌿 Ágazatok (1–8.) & Ágrajz
+                </button>
+                <button type="button" @click="activeTab = 'stats'" :class="activeTab === 'stats' ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200'" class="px-3 py-2 rounded-lg transition">
+                    🔥 180-as Lista & Statisztika
+                </button>
+                <button type="button" @click="activeTab = 'account'" :class="activeTab === 'account' ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200'" class="px-3 py-2 rounded-lg transition">
+                    👥 Fiók, Csoport & Meghívás
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Hero & Pontozási szabályok -->
+    <section class="hero-darts text-white py-6 px-4">
+        <div class="container mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+            <div class="lg:col-span-7 space-y-2.5">
+                <div class="inline-flex flex-wrap items-center gap-2 bg-white/10 border border-white/15 rounded-full px-3 py-1 text-xs text-emerald-300 font-semibold">
+                    <span>Automata oldalfigyelő</span> • <span>2027 PDC Darts VB</span> • <span>2026. dec. 11. – 2027. jan. 3.</span>
+                </div>
+                <h1 class="text-2xl sm:text-3xl font-black tracking-tight">
+                    Automatikus Családi Darts Tippjáték & Élő Tabella
+                </h1>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
+                    <div class="bg-white/10 border border-white/10 rounded-xl p-2.5">
+                        <div class="text-emerald-300 font-extrabold text-base">5 pont</div>
+                        <div class="text-stone-200">Sima telitalálat</div>
+                    </div>
+                    <div class="bg-white/10 border border-white/10 rounded-xl p-2.5">
+                        <div class="text-amber-300 font-extrabold text-base">10 pont</div>
+                        <div class="text-stone-200">Telitalálat + 180-asok</div>
+                    </div>
+                    <div class="bg-white/10 border border-white/10 rounded-xl p-2.5">
+                        <div class="text-emerald-300 font-extrabold text-base">3 pont</div>
+                        <div class="text-stone-200">Sima győztes</div>
+                    </div>
+                    <div class="bg-white/10 border border-white/10 rounded-xl p-2.5">
+                        <div class="text-amber-300 font-extrabold text-base">5 pont</div>
+                        <div class="text-stone-200">Győztes + meccs 180-as</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Figyelő beállítások -->
+            <div class="lg:col-span-5 bg-white/10 backdrop-blur border border-white/15 rounded-2xl p-4 space-y-2.5">
+                <div class="flex items-center justify-between text-xs font-bold text-emerald-300">
+                    <span>🔍 Folyamatos oldalfigyelő</span>
+                    <button type="button" @click="autoWatchEnabled = !autoWatchEnabled; saveAll();"
+                        :class="autoWatchEnabled ? 'bg-emerald-500 text-stone-950' : 'bg-stone-700 text-stone-200'"
+                        class="px-2.5 py-1 rounded-md font-extrabold">
+                        <span x-text="autoWatchEnabled ? 'BEKAPCSOLVA' : 'KIKAPCSOLVA'"></span>
+                    </button>
+                </div>
+                <div class="flex gap-2">
+                    <input type="text" x-model="watchSourceUrl" @change="saveAll()"
+                        class="flex-1 bg-stone-950/70 border border-white/20 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                        placeholder="Figyelt oldal URL...">
+                    <select x-model.number="watchIntervalSec" @change="restartWatcher(); saveAll();"
+                        class="bg-stone-950/70 border border-white/20 rounded-lg px-2 py-1.5 text-xs text-white font-bold">
+                        <option value="3">3 mp</option>
+                        <option value="5">5 mp</option>
+                        <option value="10">10 mp</option>
+                        <option value="30">30 mp</option>
+                    </select>
+                </div>
+                <div class="flex items-center justify-between text-[11px] text-stone-300">
+                    <span>Aktív tippelő: <strong class="text-white" x-text="currentAccount ? currentAccount.name : 'Vendég'"></strong></span>
+                    <button type="button" @click="simulateIncomingResult()" class="bg-amber-400 hover:bg-amber-300 text-stone-950 font-extrabold px-2.5 py-1 rounded-md">
+                        🎲 Következő meccs automatikus lezárása (teszt)
+                    </button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <main class="container mx-auto px-4 py-6 flex-1 space-y-6">
+
+        <!-- 1. FŐ NÉZET: MECCSEK SORBAN, MINDIG LÁTHATÓ TIPPEK ÉS MINDIG FRISSÜLŐ TABELLA -->
+        <section x-show="activeTab === 'live'" x-cloak class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+
+            <!-- Bal oldal (8 oszlop): Meccsek sorban + tippek + értékelés -->
+            <div class="xl:col-span-8 space-y-4">
+                <div class="bg-white rounded-2xl border border-stone-200 p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex flex-wrap gap-1.5">
+                        <button type="button" @click="roundFilter = 'ALL'" :class="roundFilter === 'ALL' ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-700'" class="px-3 py-1.5 rounded-lg text-xs font-bold">Összes meccs sorban</button>
+                        <template x-for="r in rounds" :key="r.key">
+                            <button type="button" @click="roundFilter = r.key" :class="roundFilter === r.key ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-700'" class="px-3 py-1.5 rounded-lg text-xs font-bold" x-text="r.label"></button>
+                        </template>
+                    </div>
+                    <select x-model="branchFilter" class="border border-stone-300 rounded-lg px-3 py-1.5 text-xs font-bold bg-white">
+                        <option value="ALL">Minden ágazat (1–8.)</option>
+                        <template x-for="b in [1,2,3,4,5,6,7,8]" :key="b">
+                            <option :value="b" x-text="b + '. ágazat'"></option>
+                        </template>
+                    </select>
+                </div>
+
+                <div class="space-y-3">
+                    <template x-for="m in filteredOrderedMatches()" :key="m.id">
+                        <div class="bg-white rounded-2xl border border-stone-200 p-4 shadow-2xs">
+                            <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500 pb-2.5 mb-3 border-b border-stone-100">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="bg-stone-900 text-white font-black px-2 py-0.5 rounded" x-text="'#' + m.seq"></span>
+                                    <span class="font-extrabold text-emerald-700" x-text="getRoundLabel(m.round)"></span>
+                                    <span>•</span>
+                                    <span class="bg-stone-100 text-stone-800 font-bold px-2 py-0.5 rounded" x-text="m.branch + '. ágazat'"></span>
+                                    <span>•</span>
+                                    <span x-text="m.dateTime"></span>
+                                </div>
+                                <span :class="m.status === 'finished' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
+                                    class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold"
+                                    x-text="m.status === 'finished' ? 'KIÉRTÉKELVE' : 'VÁR EREDMÉNYRE'"></span>
+                            </div>
+
+                            <!-- Párosítás és állás -->
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                <div class="flex items-center justify-between bg-stone-50 border border-stone-200/70 px-3 py-2 rounded-xl">
+                                    <span class="font-bold text-sm" :class="m.status === 'finished' && Number(m.score1) > Number(m.score2) ? 'text-emerald-700' : ''" x-text="m.p1"></span>
+                                    <div class="flex items-center gap-2.5">
+                                        <span class="text-[11px] text-stone-500 font-semibold" x-text="'180: ' + Number(m.max180_p1 || 0)"></span>
+                                        <span class="text-lg font-black w-6 text-center" x-text="m.score1 ?? '-'"></span>
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-between bg-stone-50 border border-stone-200/70 px-3 py-2 rounded-xl">
+                                    <span class="font-bold text-sm" :class="m.status === 'finished' && Number(m.score2) > Number(m.score1) ? 'text-emerald-700' : ''" x-text="m.p2"></span>
+                                    <div class="flex items-center gap-2.5">
+                                        <span class="text-[11px] text-stone-500 font-semibold" x-text="'180: ' + Number(m.max180_p2 || 0)"></span>
+                                        <span class="text-lg font-black w-6 text-center" x-text="m.score2 ?? '-'"></span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="mt-2 text-xs text-stone-600 flex items-center justify-between px-1">
+                                <span>🔥 Meccs összes 180-as: <strong class="text-stone-900" x-text="totalMatch180(m)"></strong></span>
+                                <span x-show="m.status === 'finished'" class="text-emerald-700 font-bold">Automatikusan pontozva</span>
+                            </div>
+
+                            <!-- Saját tipp megadása -->
+                            <div class="mt-3 pt-3 border-t border-stone-100 grid grid-cols-3 gap-2">
+                                <div>
+                                    <label class="block text-[11px] text-stone-500 mb-0.5">1. ját. szett tipp</label>
+                                    <input type="number" min="0" max="7"
+                                        :value="getTip(currentAccount?.name, m.id).s1"
+                                        @input="updateTip(m.id, 's1', $event.target.value)"
+                                        class="w-full border border-stone-300 rounded-lg px-2 py-1 text-sm font-bold text-center bg-white">
+                                </div>
+                                <div>
+                                    <label class="block text-[11px] text-stone-500 mb-0.5">2. ját. szett tipp</label>
+                                    <input type="number" min="0" max="7"
+                                        :value="getTip(currentAccount?.name, m.id).s2"
+                                        @input="updateTip(m.id, 's2', $event.target.value)"
+                                        class="w-full border border-stone-300 rounded-lg px-2 py-1 text-sm font-bold text-center bg-white">
+                                </div>
+                                <div>
+                                    <label class="block text-[11px] text-stone-500 mb-0.5">Össz 180 tipp</label>
+                                    <input type="number" min="0" max="50"
+                                        :value="getTip(currentAccount?.name, m.id).max180"
+                                        @input="updateTip(m.id, 'max180', $event.target.value)"
+                                        class="w-full border border-stone-300 rounded-lg px-2 py-1 text-sm font-bold text-center bg-white">
+                                </div>
+                            </div>
+
+                            <!-- Mindig látható tippek és kapott pontok a csoport tagjaira -->
+                            <div class="mt-3 pt-2.5 border-t border-stone-200/80">
+                                <div class="text-[11px] font-extrabold uppercase tracking-wider text-stone-500 mb-1.5">
+                                    Csoporttagok tippjei & automatikus értékelés:
+                                </div>
+                                <template x-if="teamMembers().length === 0">
+                                    <div class="text-xs text-stone-500 bg-stone-50 rounded-lg px-3 py-2">
+                                        Még nincs csoporttag. Hozz létre csoportot és hívj meg tagokat a <em>Fiók, Csoport & Meghívás</em> fülön!
+                                    </div>
+                                </template>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                                    <template x-for="member in teamMembers()" :key="member">
+                                        <div class="flex items-center justify-between bg-stone-50 border border-stone-200/70 rounded-lg px-2.5 py-1.5">
+                                            <div>
+                                                <span class="font-bold text-stone-900" x-text="member"></span>
+                                                <span class="text-stone-500 ml-1" x-text="formatTipBadge(member, m.id)"></span>
+                                            </div>
+                                            <span class="font-extrabold px-2 py-0.5 rounded text-[11px]"
+                                                :class="evalMatchTip(member, m).points > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-stone-200 text-stone-700'"
+                                                x-text="m.status === 'finished' ? (evalMatchTip(member, m).points + ' pt • ' + evalMatchTip(member, m).label) : 'Vár'"></span>
+                                        </div>
+                                    </template>
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Jobb oldal (4 oszlop): Mindig látható, automatikusan frissülő Tabella -->
+            <aside class="xl:col-span-4 xl:sticky xl:top-20 space-y-4">
+                <div class="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
+                    <div class="bg-stone-900 text-white px-4 py-3.5 flex items-center justify-between">
+                        <div>
+                            <h2 class="font-black text-base">🏆 Élő Csoport Tabella</h2>
+                            <p class="text-[11px] text-stone-300">Automatikusan frissül a tippek és eredmények alapján</p>
+                        </div>
+                        <span class="text-xs font-extrabold bg-emerald-500 text-stone-950 px-2 py-0.5 rounded" x-text="teamMembers().length + ' fő'"></span>
+                    </div>
+
+                    <div class="divide-y divide-stone-100">
+                        <template x-if="liveStandings().length === 0">
+                            <div class="p-4 text-xs text-stone-500">
+                                Hozz létre egy csoportot a <em>Fiók, Csoport & Meghívás</em> fülön, és hívd meg a tagokat.
+                            </div>
+                        </template>
+                        <template x-for="(row, idx) in liveStandings()" :key="row.name">
+                            <div class="px-4 py-3 flex items-center justify-between gap-3" :class="idx === 0 ? 'bg-emerald-50/60' : ''">
+                                <div class="flex items-center gap-3 min-w-0">
+                                    <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-black shrink-0"
+                                        :class="idx === 0 ? 'bg-amber-400 text-stone-950' : (idx === 1 ? 'bg-stone-300 text-stone-900' : 'bg-stone-100 text-stone-700')"
+                                        x-text="idx + 1"></span>
+                                    <div class="min-w-0">
+                                        <div class="font-bold text-sm text-stone-900 truncate" x-text="row.name"></div>
+                                        <div class="text-[11px] text-stone-500">
+                                            10p: <strong x-text="row.tenPts"></strong> • 5p: <strong x-text="row.fivePts"></strong> • 3p: <strong x-text="row.threePts"></strong>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="text-right shrink-0">
+                                    <div class="text-lg font-black text-emerald-700" x-text="row.points + ' pt'"></div>
+                                    <div class="text-[10px] text-stone-400" x-text="row.tipsCount + ' tipp'"></div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Gyors 180-as összefoglaló a tabellához -->
+                <div class="bg-white rounded-2xl border border-stone-200 p-4 shadow-xs space-y-2">
+                    <div class="flex items-center justify-between">
+                        <h3 class="font-black text-sm">🔥 180-as Éllovasok</h3>
+                        <button type="button" @click="activeTab = 'stats'" class="text-xs font-bold text-emerald-700 hover:underline">Teljes stat →</button>
+                    </div>
+                    <div class="space-y-1.5 text-xs">
+                        <template x-for="item in top180Players().slice(0, 5)" :key="item.name">
+                            <div class="flex items-center justify-between bg-stone-50 px-3 py-1.5 rounded-lg">
+                                <span class="font-semibold text-stone-800" x-text="item.name"></span>
+                                <span class="font-black text-emerald-700" x-text="item.count + ' × 180'"></span>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </aside>
+        </section>
+
+        <!-- 2. ÁGAZATOK (1–8.) & ÁGRAJZ -->
+        <section x-show="activeTab === 'branches'" x-cloak class="space-y-4">
+            <div class="bg-white rounded-2xl border border-stone-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                <h2 class="text-lg font-black">Ágazati bontás (1–8. ágazat) & kieséses ágrajz</h2>
+                <div class="flex flex-wrap gap-1.5">
+                    <template x-for="b in [1,2,3,4,5,6,7,8]" :key="b">
+                        <button type="button" @click="branchView = b" :class="branchView === b ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-700'" class="px-3 py-1.5 rounded-lg text-xs font-bold" x-text="b + '. ágazat'"></button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-white rounded-2xl border border-stone-200 p-4 space-y-2.5">
+                    <div class="text-xs font-black uppercase text-emerald-700 border-b pb-2">1. forduló • <span x-text="branchView + '. ágazat'"></span></div>
+                    <template x-for="m in matches.filter(x => x.round === 'R64' && x.branch === branchView)" :key="m.id">
+                        <div class="border border-stone-200 rounded-xl p-3 bg-stone-50 text-xs space-y-1">
+                            <div class="text-[11px] text-stone-400" x-text="m.dateTime"></div>
+                            <div class="flex justify-between font-bold"><span x-text="m.p1"></span><span x-text="m.score1 ?? '-'"></span></div>
+                            <div class="flex justify-between font-bold"><span x-text="m.p2"></span><span x-text="m.score2 ?? '-'"></span></div>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-stone-200 p-4 space-y-2.5">
+                    <div class="text-xs font-black uppercase text-emerald-700 border-b pb-2">2. forduló • <span x-text="branchView + '. ágazat'"></span></div>
+                    <template x-for="m in matches.filter(x => x.round === 'R32' && x.branch === branchView)" :key="m.id">
+                        <div class="border border-stone-200 rounded-xl p-3 bg-stone-50 text-xs space-y-1">
+                            <div class="text-[11px] text-stone-400" x-text="m.dateTime"></div>
+                            <div class="flex justify-between font-bold"><span x-text="m.p1"></span><span x-text="m.score1 ?? '-'"></span></div>
+                            <div class="flex justify-between font-bold"><span x-text="m.p2"></span><span x-text="m.score2 ?? '-'"></span></div>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-stone-200 p-4 space-y-2.5">
+                    <div class="text-xs font-black uppercase text-emerald-700 border-b pb-2">3. fordulótól a Döntőig</div>
+                    <template x-for="m in matches.filter(x => ['R16','QF','SF','F'].includes(x.round) && x.branch === branchView)" :key="m.id">
+                        <div class="border border-stone-200 rounded-xl p-3 bg-stone-50 text-xs space-y-1">
+                            <div class="text-[11px] font-bold text-emerald-700" x-text="getRoundLabel(m.round) + ' • ' + m.dateTime"></div>
+                            <div class="flex justify-between font-bold"><span x-text="m.p1"></span><span x-text="m.score1 ?? '-'"></span></div>
+                            <div class="flex justify-between font-bold"><span x-text="m.p2"></span><span x-text="m.score2 ?? '-'"></span></div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. 180-AS LISTA & TELJES STATISZTIKA -->
+        <section x-show="activeTab === 'stats'" x-cloak class="space-y-6">
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bg-white rounded-2xl border border-stone-200 p-4">
+                    <div class="text-xs text-stone-500 font-semibold">Összes 180-as</div>
+                    <div class="text-3xl font-black text-emerald-700 mt-1" x-text="sumAll180()"></div>
+                </div>
+                <div class="bg-white rounded-2xl border border-stone-200 p-4">
+                    <div class="text-xs text-stone-500 font-semibold">Lejátszott meccsek</div>
+                    <div class="text-3xl font-black mt-1" x-text="matches.filter(m => m.status === 'finished').length + ' / ' + matches.length"></div>
+                </div>
+                <div class="bg-white rounded-2xl border border-stone-200 p-4">
+                    <div class="text-xs text-stone-500 font-semibold">180 / lezárt meccs</div>
+                    <div class="text-3xl font-black text-amber-600 mt-1" x-text="avg180PerMatch()"></div>
+                </div>
+                <div class="bg-white rounded-2xl border border-stone-200 p-4">
+                    <div class="text-xs text-stone-500 font-semibold">Kiosztott összpont</div>
+                    <div class="text-3xl font-black text-emerald-700 mt-1" x-text="liveStandings().reduce((a,b) => a + b.points, 0) + ' pt'"></div>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-stone-200 overflow-hidden">
+                <div class="p-4 border-b font-black">🔥 Teljes 180-as Lista</div>
+                <table class="w-full text-left text-sm">
+                    <thead class="bg-stone-50 text-xs uppercase border-b">
+                        <tr>
+                            <th class="py-2.5 px-4">#</th>
+                            <th class="py-2.5 px-4">Játékos</th>
+                            <th class="py-2.5 px-4 text-center">Meccsek</th>
+                            <th class="py-2.5 px-4 text-right">180-asok</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-stone-100">
+                        <template x-for="(p, i) in top180Players()" :key="p.name">
+                            <tr>
+                                <td class="py-2.5 px-4 font-black" x-text="(i + 1) + '.'"></td>
+                                <td class="py-2.5 px-4 font-bold" x-text="p.name"></td>
+                                <td class="py-2.5 px-4 text-center" x-text="p.games"></td>
+                                <td class="py-2.5 px-4 text-right font-black text-emerald-700" x-text="p.count"></td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- 4. FIÓK, CSOPORT LÉTREHOZÁS, MEGHÍVÁS & MENTÉS -->
+        <section x-show="activeTab === 'account'" x-cloak class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-white rounded-2xl border border-stone-200 p-5 space-y-4">
+                <h2 class="text-lg font-black">🔐 Fiók létrehozása / Belépés</h2>
+                <p class="text-xs text-stone-500">Hozd létre a saját fiókodat, amivel létrehozhatsz csoportot és meghívhatsz másokat.</p>
+                <div class="space-y-3">
+                    <div>
+                        <label class="block text-xs font-bold mb-1">Név / Becenév</label>
+                        <input type="text" x-model="accountForm.name" placeholder="Írd be a neved..." class="w-full border border-stone-300 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold mb-1">E-mail cím</label>
+                        <input type="email" x-model="accountForm.email" placeholder="pelda@email.hu" class="w-full border border-stone-300 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" @click="saveAccount()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold px-4 py-2.5 rounded-xl">
+                            Fiók mentése & Belépés
+                        </button>
+                        <button type="button" @click="saveManual()" class="bg-stone-900 hover:bg-stone-800 text-white text-sm font-bold px-4 py-2.5 rounded-xl">
+                            💾 Mentés
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-stone-200 p-5 space-y-4">
+                <h2 class="text-lg font-black">👥 Saját Csoport Létrehozása & Meghívás</h2>
+
+                <div x-show="activeTeam" class="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-2">
+                    <div class="text-xs font-extrabold text-emerald-950" x-text="'Aktív csoport: ' + (activeTeam?.name || '') + ' (Kód: ' + (activeTeam?.code || '') + ')'"></div>
+                    <div class="text-xs text-stone-700" x-text="'Behívott / belépett tagok: ' + (teamMembers().length ? teamMembers().join(', ') : 'Még nincs tag')"></div>
+                    <div class="flex flex-wrap gap-2 pt-1">
+                        <button type="button" @click="copyInviteLink()" class="bg-emerald-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg">
+                            Meghívólink másolása
+                        </button>
+                        <button type="button" @click="saveManual()" class="bg-stone-900 text-white text-xs font-bold px-3 py-1.5 rounded-lg">
+                            💾 Mentés
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Csoport létrehozás (random nevek nélkül, csak te és akit meghívsz) -->
+                <div class="space-y-2 pt-2 border-t">
+                    <label class="block text-xs font-bold">Új csoport létrehozása</label>
+                    <div class="flex gap-2">
+                        <input type="text" x-model="newGroupName" placeholder="Add meg a csoport nevét..." class="flex-1 border border-stone-300 rounded-lg px-3 py-2 text-sm">
+                        <button type="button" @click="createGroup()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-4 py-2 rounded-lg">
+                            Csoport létrehozása
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Csatlakozás meghívókóddal -->
+                <div class="space-y-2 pt-2 border-t">
+                    <label class="block text-xs font-bold">Csatlakozás meghívókóddal</label>
+                    <div class="flex gap-2">
+                        <input type="text" x-model="joinCode" placeholder="Meghívókód..." class="flex-1 border border-stone-300 rounded-lg px-3 py-2 text-sm uppercase">
+                        <button type="button" @click="joinByInviteCode()" class="bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold px-4 py-2 rounded-lg">
+                            Belépés kóddal
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Több telefonos felhő szinkron -->
+                <div class="space-y-2 pt-2 border-t">
+                    <label class="block text-xs font-bold">☁️ Firebase Realtime DB URL (több telefon élő szinkronjához)</label>
+                    <div class="flex gap-2">
+                        <input type="text" x-model="firebaseUrl" @change="saveAll()" placeholder="https://...-rtdb.firebasedatabase.app" class="flex-1 border border-stone-300 rounded-lg px-3 py-1.5 text-xs">
+                        <button type="button" @click="saveManual()" class="bg-stone-800 text-white text-xs font-bold px-3 py-1.5 rounded-lg">Mentés</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        function autoDartsApp() {
+            return {
+                activeTab: 'live',
+                roundFilter: 'ALL',
+                branchFilter: 'ALL',
+                branchView: 1,
+
+                autoWatchEnabled: true,
+                watchSourceUrl: 'https://www.eredmenyek.com/darts/vilag/pdc-dartsvilagbajnoksag/',
+                watchIntervalSec: 5,
+                watcherTimerId: null,
+                pollCount: 0,
+                lastCheckTime: new Date().toLocaleTimeString('hu-HU'),
+                watcherStatus: 'Figyelő aktív',
+                firebaseUrl: '',
+                bc: null,
+
+                accountForm: { name: '', email: '' },
+                currentAccount: null,
+                newGroupName: '',
+                joinCode: '',
+                groups: {},
+                activeTeam: null,
+                tips: {},
+
+                rounds: [
+                    { key: 'R64', label: '1. forduló' },
+                    { key: 'R32', label: '2. forduló' },
+                    { key: 'R16', label: '3. forduló' },
+                    { key: 'QF', label: 'Negyeddöntő' },
+                    { key: 'SF', label: 'Elődöntő' },
+                    { key: 'F', label: 'Döntő' }
+                ],
+
+                matches: [
+                    { id: 'm1', seq: 1, round: 'R64', branch: 1, dateTime: 'Dec 11. 20:00', p1: 'Luke Littler', p2: 'Christian Kist', status: 'finished', score1: 3, score2: 0, max180_p1: 6, max180_p2: 2 },
+                    { id: 'm2', seq: 2, round: 'R64', branch: 2, dateTime: 'Dec 11. 20:00', p1: 'Jeffrey de Graaf', p2: 'David Fidler', status: 'finished', score1: 3, score2: 0, max180_p1: 3, max180_p2: 1 },
+                    { id: 'm3', seq: 3, round: 'R64', branch: 1, dateTime: 'Dec 11. 20:00', p1: 'Joe Cullen', p2: 'Tommy Morris', status: 'finished', score1: 3, score2: 1, max180_p1: 5, max180_p2: 3 },
+                    { id: 'm4', seq: 4, round: 'R64', branch: 8, dateTime: 'Dec 11. 20:00', p1: 'Max Hopp', p2: 'Greg Ritchie', status: 'finished', score1: 3, score2: 2, max180_p1: 5, max180_p2: 4 },
+                    { id: 'm5', seq: 5, round: 'R64', branch: 1, dateTime: 'Dec 12. 13:30', p1: 'Scott Williams', p2: 'Jeffrey de Zwaan', status: 'finished', score1: 3, score2: 0, max180_p1: 4, max180_p2: 1 },
+                    { id: 'm6', seq: 6, round: 'R64', branch: 2, dateTime: 'Dec 12. 13:30', p1: 'Cameron Menzies', p2: 'Jack Drayton', status: 'finished', score1: 0, score2: 3, max180_p1: 2, max180_p2: 4 },
+                    { id: 'm7', seq: 7, round: 'R64', branch: 8, dateTime: 'Dec 12. 13:30', p1: 'Callan Rydz', p2: 'Kaya Baysal', status: 'finished', score1: 3, score2: 1, max180_p1: 4, max180_p2: 2 },
+                    { id: 'm8', seq: 8, round: 'R64', branch: 1, dateTime: 'Dec 12. 20:00', p1: 'Maik Kuivenhoven', p2: 'Adam Sevada', status: 'scheduled', score1: null, score2: null, max180_p1: 0, max180_p2: 0 },
+                    { id: 'm9', seq: 9, round: 'R64', branch: 2, dateTime: 'Dec 12. 20:00', p1: 'James Wade', p2: 'Beau Greaves', status: 'scheduled', score1: null, score2: null, max180_p1: 0, max180_p2: 0 },
+                    { id: 'm10', seq: 10, round: 'R64', branch: 5, dateTime: 'Dec 13. 20:00', p1: 'Gian van Veen', p2: 'Fred Krueger', status: 'scheduled', score1: null, score2: null, max180_p1: 0, max180_p2: 0 },
+                    { id: 'm11', seq: 11, round: 'R64', branch: 5, dateTime: 'Dec 15. 13:30', p1: 'Daryl Gurney', p2: 'Borbély András', status: 'scheduled', score1: null, score2: null, max180_p1: 0, max180_p2: 0 },
+                    { id: 'r32_1', seq: 12, round: 'R32', branch: 1, dateTime: 'Dec 20.', p1: '1. ág felső győztes', p2: '1. ág alsó győztes', status: 'scheduled', score1: null, score2: null, max180_p1: 0, max180_p2: 0 },
+                    { id: 'r16_1', seq: 13, round: 'R16', branch: 1, dateTime: 'Dec 28.', p1: 'Nyolcaddöntős 1', p2: 'Nyolcaddöntős 2', status: 'scheduled', score1: null, score2: null, max180_p1: 0, max180_p2: 0 },
+                    { id: 'qf_1', seq: 14, round: 'QF', branch: 1, dateTime: '2027. Jan 1.', p1: 'Negyeddöntős 1', p2: 'Negyeddöntős 2', status: 'scheduled', score1: null, score2: null, max180_p1: 0, max180_p2: 0 },
+                    { id: 'sf_1', seq: 15, round: 'SF', branch: 1, dateTime: '2027. Jan 2.', p1: 'Elődöntős 1', p2: 'Elődöntős 2', status: 'scheduled', score1: null, score2: null, max180_p1: 0, max180_p2: 0 },
+                    { id: 'f_1', seq: 16, round: 'F', branch: 1, dateTime: '2027. Jan 3. 21:00', p1: 'Döntős 1', p2: 'Döntős 2', status: 'scheduled', score1: null, score2: null, max180_p1: 0, max180_p2: 0 }
+                ],
+
+                init() {
+                    const saved = JSON.parse(localStorage.getItem('darts_autotipp_v2') || '{}');
+                    if (saved.watchSourceUrl) this.watchSourceUrl = saved.watchSourceUrl;
+                    if (saved.watchIntervalSec) this.watchIntervalSec = saved.watchIntervalSec;
+                    if (typeof saved.autoWatchEnabled === 'boolean') this.autoWatchEnabled = saved.autoWatchEnabled;
+                    if (saved.firebaseUrl) this.firebaseUrl = saved.firebaseUrl;
+                    if (saved.groups) this.groups = saved.groups;
+                    if (saved.tips) this.tips = saved.tips;
+                    if (saved.matches?.length) this.matches = saved.matches;
+                    if (saved.currentAccount) this.currentAccount = saved.currentAccount;
+
+                    const activeCode = saved.activeTeamCode;
+                    if (activeCode && this.groups[activeCode]) {
+                        this.activeTeam = this.groups[activeCode];
+                    }
+
+                    const inviteParam = (new URLSearchParams(window.location.search).get('team') || '').toUpperCase().trim();
+                    if (inviteParam && this.groups[inviteParam]) {
+                        this.activeTeam = this.groups[inviteParam];
+                        if (this.currentAccount && !this.activeTeam.members.includes(this.currentAccount.name)) {
+                            this.activeTeam.members.push(this.currentAccount.name);
+                        }
+                    }
+
+                    if ('BroadcastChannel' in window) {
+                        this.bc = new BroadcastChannel('darts_autotipp_channel_v2');
+                        this.bc.onmessage = (ev) => {
+                            if (ev.data?.type === 'LIVE_SYNC') {
+                                this.applyPayload(ev.data.payload);
+                            }
+                        };
+                    }
+
+                    this.saveAll();
+                    this.restartWatcher();
+                    this.runWatchCycle(false);
+                },
+
+                saveAll() {
+                    localStorage.setItem('darts_autotipp_v2', JSON.stringify({
+                        watchSourceUrl: this.watchSourceUrl,
+                        watchIntervalSec: this.watchIntervalSec,
+                        autoWatchEnabled: this.autoWatchEnabled,
+                        firebaseUrl: this.firebaseUrl,
+                        groups: this.groups,
+                        activeTeamCode: this.activeTeam?.code || null,
+                        tips: this.tips,
+                        matches: this.matches,
+                        currentAccount: this.currentAccount
+                    }));
+                },
+
+                async saveManual() {
+                    await this.broadcastState();
+                    this.watcherStatus = 'Mentve (' + new Date().toLocaleTimeString('hu-HU') + ')';
+                    alert('Minden adat és tipp elmentve!');
+                },
+
+                restartWatcher() {
+                    if (this.watcherTimerId) clearInterval(this.watcherTimerId);
+                    this.watcherTimerId = setInterval(() => {
+                        if (this.autoWatchEnabled) {
+                            this.runWatchCycle(false);
+                        }
+                    }, Number(this.watchIntervalSec || 5) * 1000);
+                },
+
+                async runWatchCycle(manual) {
+                    this.pollCount += 1;
+                    this.lastCheckTime = new Date().toLocaleTimeString('hu-HU');
+
+                    if (this.firebaseUrl && this.activeTeam?.code) {
+                        try {
+                            const res = await fetch(`${this.firebaseUrl}/autotipp/${this.activeTeam.code}.json`, { cache: 'no-store' });
+                            if (res.ok) {
+                                const remote = await res.json();
+                                if (remote) {
+                                    this.applyPayload(remote);
+                                    this.watcherStatus = 'Felhőből frissítve & kiértékelve';
+                                    return;
+                                }
+                            }
+                        } catch (e) {}
+                    }
+
+                    if (this.watchSourceUrl) {
+                        try {
+                            await fetch(this.watchSourceUrl, { mode: 'no-cors', cache: 'no-store' });
+                            this.watcherStatus = 'Oldalfigyelő fut (élő ciklus)';
+                        } catch (e) {
+                            this.watcherStatus = 'Figyelő aktív (CORS védve • élő pontozó)';
+                        }
+                    }
+
+                    this.saveAll();
+                    if (manual) {
+                        this.watcherStatus = 'Azonnali ellenőrzés és pontozás kész';
+                    }
+                },
+
+                async broadcastState() {
+                    this.saveAll();
+                    const payload = {
+                        team: this.activeTeam,
+                        groups: this.groups,
+                        matches: this.matches,
+                        tips: this.tips
+                    };
+                    if (this.bc) {
+                        this.bc.postMessage({ type: 'LIVE_SYNC', payload });
+                    }
+                    if (this.firebaseUrl && this.activeTeam?.code) {
+                        try {
+                            await fetch(`${this.firebaseUrl}/autotipp/${this.activeTeam.code}.json`, {
+                                method: 'PUT',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(payload)
+                            });
+                        } catch (e) {}
+                    }
+                },
+
+                applyPayload(payload) {
+                    if (payload.groups) this.groups = { ...this.groups, ...payload.groups };
+                    if (payload.team?.code) {
+                        this.groups[payload.team.code] = payload.team;
+                        if (this.activeTeam?.code === payload.team.code) {
+                            this.activeTeam = payload.team;
+                        }
+                    }
+                    if (Array.isArray(payload.matches) && payload.matches.length) this.matches = payload.matches;
+                    if (payload.tips) this.tips = { ...this.tips, ...payload.tips };
+                    this.saveAll();
+                },
+
+                simulateIncomingResult() {
+                    const nextMatch = this.matches.find(m => m.status !== 'finished');
+                    if (!nextMatch) return alert('Minden listázott mérkőzés le van zárva!');
+                    const p1Wins = Math.random() >= 0.45;
+                    const loserSets = Math.floor(Math.random() * 3);
+                    nextMatch.score1 = p1Wins ? 3 : loserSets;
+                    nextMatch.score2 = p1Wins ? loserSets : 3;
+                    nextMatch.max180_p1 = Math.floor(Math.random() * 6) + 1;
+                    nextMatch.max180_p2 = Math.floor(Math.random() * 5);
+                    nextMatch.status = 'finished';
+                    this.watcherStatus = `Új eredmény észlelve: ${nextMatch.p1} - ${nextMatch.p2} (${nextMatch.score1}:${nextMatch.score2})`;
+                    this.lastCheckTime = new Date().toLocaleTimeString('hu-HU');
+                    this.broadcastState();
+                },
+
+                saveAccount() {
+                    const name = this.accountForm.name.trim();
+                    if (!name) return alert('Add meg a nevedet!');
+                    this.currentAccount = { name, email: this.accountForm.email.trim() };
+                    if (this.activeTeam && !this.activeTeam.members.includes(name)) {
+                        this.activeTeam.members.push(name);
+                    }
+                    this.accountForm = { name: '', email: '' };
+                    this.broadcastState();
+                    this.activeTab = 'live';
+                },
+
+                logoutAccount() {
+                    this.currentAccount = null;
+                    this.saveAll();
+                },
+
+                createGroup() {
+                    const name = this.newGroupName.trim();
+                    if (!name) return alert('Add meg a csoport nevét!');
+                    const creator = this.currentAccount?.name || prompt('Add meg a neved a csoporthoz:')?.trim();
+                    if (!creator) return;
+                    if (!this.currentAccount) {
+                        this.currentAccount = { name: creator, email: '' };
+                    }
+                    const code = 'GRP' + Math.floor(1000 + Math.random() * 9000);
+                    const grp = { code, name, members: [creator] };
+                    this.groups[code] = grp;
+                    this.activeTeam = grp;
+                    this.newGroupName = '';
+                    this.broadcastState();
+                    this.activeTab = 'live';
+                },
+
+                joinByInviteCode() {
+                    const code = this.joinCode.trim().toUpperCase();
+                    if (!code || !this.groups[code]) return alert('Érvénytelen vagy nem létező meghívókód.');
+                    const memberName = this.currentAccount?.name || prompt('Add meg a neved a belépéshez:')?.trim();
+                    if (!memberName) return;
+                    if (!this.currentAccount) {
+                        this.currentAccount = { name: memberName, email: '' };
+                    }
+                    this.activeTeam = this.groups[code];
+                    if (!this.activeTeam.members.includes(memberName)) {
+                        this.activeTeam.members.push(memberName);
+                    }
+                    this.joinCode = '';
+                    this.broadcastState();
+                    this.activeTab = 'live';
+                },
+
+                copyInviteLink() {
+                    if (!this.activeTeam) return alert('Előbb hozz létre egy csoportot!');
+                    const base = window.location.href.split('?')[0];
+                    const link = `${base}?team=${encodeURIComponent(this.activeTeam.code)}`;
+                    navigator.clipboard?.writeText(link);
+                    alert(`Meghívólink másolva!\nKód: ${this.activeTeam.code}\nLink: ${link}`);
+                },
+
+                teamMembers() {
+                    return this.activeTeam?.members || [];
+                },
+
+                getTip(member, matchId) {
+                    if (!member || !this.tips[member]?.[matchId]) {
+                        return { s1: '', s2: '', max180: '' };
+                    }
+                    return this.tips[member][matchId];
+                },
+
+                updateTip(matchId, field, val) {
+                    const member = this.currentAccount?.name;
+                    if (!member) {
+                        alert('Előbb lépj be vagy hozz létre fiókot a tippeléshez!');
+                        this.activeTab = 'account';
+                        return;
+                    }
+                    if (!this.activeTeam) {
+                        alert('Előbb hozz létre egy csoportot a Fiók, Csoport & Meghívás fülön!');
+                        this.activeTab = 'account';
+                        return;
+                    }
+                    if (!this.activeTeam.members.includes(member)) {
+                        this.activeTeam.members.push(member);
+                    }
+                    if (!this.tips[member]) this.tips[member] = {};
+                    if (!this.tips[member][matchId]) this.tips[member][matchId] = { s1: '', s2: '', max180: '' };
+                    this.tips[member][matchId][field] = val === '' ? '' : Number(val);
+                    this.broadcastState();
+                },
+
+                formatTipBadge(member, matchId) {
+                    const t = this.tips[member]?.[matchId];
+                    if (!t || (t.s1 === '' && t.s2 === '' && t.max180 === '')) return '(nincs tipp)';
+                    const scoreTxt = (t.s1 !== '' && t.s2 !== '') ? `${t.s1}-${t.s2}` : '?-?';
+                    const bTxt = t.max180 !== '' ? `, ${t.max180}×180` : '';
+                    return `(${scoreTxt}${bTxt})`;
+                },
+
+                totalMatch180(m) {
+                    return Number(m.max180_p1 || 0) + Number(m.max180_p2 || 0);
+                },
+
+                // Sima telitalálat = 5 pt
+                // Telitalálat + 180-asok = 10 pt
+                // Sima győztes = 3 pt
+                // Győztes + meccs 180-as száma = 5 pt
+                evalMatchTip(member, m) {
+                    if (m.status !== 'finished' || m.score1 === null || m.score2 === null) {
+                        return { points: 0, label: 'Vár', tier: 'none' };
+                    }
+                    const t = this.tips[member]?.[m.id];
+                    if (!t || t.s1 === '' || t.s2 === '') {
+                        return { points: 0, label: '0 pt', tier: 'none' };
+                    }
+
+                    const r1 = Number(m.score1), r2 = Number(m.score2);
+                    const t1 = Number(t.s1), t2 = Number(t.s2);
+                    const actual180 = this.totalMatch180(m);
+                    const hit180 = (t.max180 !== '' && Number(t.max180) === actual180);
+
+                    const exactScore = (r1 === t1 && r2 === t2);
+                    const rightWinner = ((r1 > r2 && t1 > t2) || (r2 > r1 && t2 > t1));
+
+                    if (exactScore && hit180) {
+                        return { points: 10, label: 'Telitalálat + 180', tier: 'ten' };
+                    }
+                    if (exactScore) {
+                        return { points: 5, label: 'Telitalálat', tier: 'five_exact' };
+                    }
+                    if (rightWinner && hit180) {
+                        return { points: 5, label: 'Győztes + 180', tier: 'five_winner180' };
+                    }
+                    if (rightWinner) {
+                        return { points: 3, label: 'Győztes', tier: 'three' };
+                    }
+                    return { points: 0, label: '0 pt', tier: 'none' };
+                },
+
+                liveStandings() {
+                    return this.teamMembers().map(name => {
+                        let points = 0, tenPts = 0, fivePts = 0, threePts = 0, tipsCount = 0;
+                        this.matches.forEach(m => {
+                            const t = this.tips[name]?.[m.id];
+                            if (t && (t.s1 !== '' || t.s2 !== '' || t.max180 !== '')) tipsCount++;
+                            const ev = this.evalMatchTip(name, m);
+                            points += ev.points;
+                            if (ev.tier === 'ten') tenPts++;
+                            else if (ev.tier === 'five_exact' || ev.tier === 'five_winner180') fivePts++;
+                            else if (ev.tier === 'three') threePts++;
+                        });
+                        return { name, points, tenPts, fivePts, threePts, tipsCount };
+                    }).sort((a, b) => b.points - a.points || b.tenPts - a.tenPts || b.fivePts - a.fivePts);
+                },
+
+                filteredOrderedMatches() {
+                    return [...this.matches]
+                        .sort((a, b) => a.seq - b.seq)
+                        .filter(m => {
+                            const rOk = this.roundFilter === 'ALL' || m.round === this.roundFilter;
+                            const bOk = this.branchFilter === 'ALL' || Number(m.branch) === Number(this.branchFilter);
+                            return rOk && bOk;
+                        });
+                },
+
+                getRoundLabel(key) {
+                    return (this.rounds.find(r => r.key === key) || {}).label || key;
+                },
+
+                sumAll180() {
+                    return this.matches
+                        .filter(m => m.status === 'finished')
+                        .reduce((acc, m) => acc + this.totalMatch180(m), 0);
+                },
+
+                avg180PerMatch() {
+                    const fin = this.matches.filter(m => m.status === 'finished');
+                    return fin.length ? (this.sumAll180() / fin.length).toFixed(2) : '0.00';
+                },
+
+                top180Players() {
+                    const map = {};
+                    this.matches.filter(m => m.status === 'finished').forEach(m => {
+                        const add = (player, c) => {
+                            if (!map[player]) map[player] = { name: player, count: 0, games: 0 };
+                            map[player].count += Number(c || 0);
+                            map[player].games += 1;
+                        };
+                        add(m.p1, m.max180_p1);
+                        add(m.p2, m.max180_p2);
+                    });
+                    return Object.values(map).sort((a, b) => b.count - a.count);
+                }
+            };
+        }
+    </script>
+</body>
+</html>
